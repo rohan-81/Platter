@@ -1,0 +1,17 @@
+Django>=5.2,<5.3
+djangorestframework
+djangorestframework-simplejwt
+django-filter
+drf-spectacular
+psycopg[binary]
+dj-database-url
+python-dotenv
+weasyprint
+openpyxl
+defusedxml
+nh3
+Pillow
+pytest
+pytest-django
+whitenoise
+waitress
