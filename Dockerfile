@@ -35,6 +35,7 @@ COPY requirements.lock ./
 RUN pip install --no-cache-dir -r requirements.lock
 
 COPY backend/ ./backend/
+COPY scripts/serve.py ./scripts/serve.py
 COPY --from=frontend-build /frontend/dist ./frontend/dist
 
 RUN useradd --create-home --shell /bin/sh platter \
@@ -45,4 +46,4 @@ USER platter
 
 EXPOSE 10000
 
-CMD ["sh", "-c", "python backend/manage.py migrate --noinput && waitress-serve --listen=0.0.0.0:${PORT:-10000} --threads=4 config.wsgi:application"]
+CMD ["sh", "-c", "python backend/manage.py migrate --noinput && python scripts/serve.py"]
