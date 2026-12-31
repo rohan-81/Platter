@@ -6,6 +6,7 @@ import {
   useRows,
   useApp,
   action,
+  notify,
   run,
   Modal,
   State,
@@ -175,20 +176,24 @@ function Menu({ id, meals }: { id: number; meals: Row[] }) {
                     variant="outline"
                     disabled={selected.some((x) => x.dish === d.id)}
                     onClick={async () => {
-                      const quote = await action("price", {
-                        id,
-                        meal,
-                        dish: d.id,
-                      });
-                      open("selection", undefined, {
-                        meal,
-                        dish: d.id,
-                        rate: quote.rate,
-                        kitchen: d.kitchen,
-                        chef: d.chef,
-                        godown: d.godown,
-                        simple: true,
-                      });
+                      try {
+                        const quote = await action("price", {
+                          id,
+                          meal,
+                          dish: d.id,
+                        });
+                        open("selection", undefined, {
+                          meal,
+                          dish: d.id,
+                          rate: quote.rate,
+                          kitchen: d.kitchen,
+                          chef: d.chef,
+                          godown: d.godown,
+                          simple: true,
+                        });
+                      } catch (e) {
+                        notify((e as Error).message, true);
+                      }
                     }}
                   >
                     + {display(d, lang)}

@@ -337,7 +337,11 @@ export function Lookup({
     )[k] || "",
   );
   const options = rows
-    .filter((r) => r.active !== false || v === r.id)
+    .filter(
+      (r) =>
+        r.active !== false ||
+        (Array.isArray(v) ? v.includes(r.id) : v === r.id),
+    )
     .map((r) => {
       const link = related.find(
         (a) => a.id === (r.meal_type || r.dish || r.supplier || r.material),

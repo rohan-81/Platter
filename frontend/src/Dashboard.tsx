@@ -304,6 +304,14 @@ export function Dashboard({ calendar = false }: { calendar?: boolean }) {
               month: "long",
               year: "numeric",
             })}
+            {can("order") && !!q.data.pending_menus && (
+              <>
+                {" · "}
+                <Link className="text-link" to={page(19).path}>
+                  {q.data.pending_menus} pending menus
+                </Link>
+              </>
+            )}
           </p>
         </div>
         <div className="actions">

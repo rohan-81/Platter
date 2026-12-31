@@ -102,6 +102,7 @@ export const bulk: Record<number, string> = {
   48: "category",
   49: "subcategory",
   50: "chef",
+  51: "agency",
   52: "default_supplier",
   53: "rate",
   54: "unit",

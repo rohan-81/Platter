@@ -60,8 +60,31 @@ def download(r, title, rows, key, notes="", language="en"):
     layouts = scope(c, "layout", True).order_by("-default", "-id")
     layout = layouts.filter(kind=title).first() or layouts.filter(kind="All").first()
     hidden = {x.strip() for x in layout.hide_fields.split(",")} if layout else set()
+    price_sensitive = {
+        "material",
+        "dish",
+        "price",
+        "supplierrate",
+        "recipe",
+        "ingredient",
+        "package",
+        "order",
+        "meal",
+        "selection",
+        "requirement",
+        "staffing",
+        "purchase",
+        "purchaseline",
+        "document",
+        "payment",
+        "invoiceitem",
+        "costsnapshot",
+        "agencyrule",
+        "labourrule",
+        "charge",
+    }
     if (layout and not layout.prices) or (
-        key in REPORTS and not allowed(r.user, "cost")
+        (key in REPORTS or key in price_sensitive) and not allowed(r.user, "cost")
     ):
         hidden.update(
             "price rate total tax taxable discount cost profit amount extras balance paid credits subtotal".split()
@@ -150,7 +173,12 @@ def download(r, title, rows, key, notes="", language="en"):
         {i for i, row in enumerate(rows) if "total" in row},
     )
     body += notes + "<p>" + esc(layout.footer if layout else "") + "</p>"
-    from weasyprint import HTML
+    try:
+        from weasyprint import HTML
+    except OSError as exc:
+        return Response(
+            {"error": f"PDF engine unavailable on this host: {exc}"}, status=503
+        )
 
     return HttpResponse(
         HTML(string=body).write_pdf(),
@@ -450,7 +478,17 @@ def report(r):
                     )
                 )
             if x.totals:
-                rows.append({k: v for k, v in x.totals.items() if k != "lines"})
+                rows.append(
+                    dict(
+                        po=x.pk,
+                        supplier=name(x.supplier),
+                        status=x.status,
+                        material="Total",
+                        quantity="",
+                        rate=x.totals.get("tax", ""),
+                        total=x.totals.get("total", ""),
+                    )
+                )
     else:
         if key == "dish" and p.get("category"):
             q = q.filter(category=p["category"])

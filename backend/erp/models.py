@@ -88,6 +88,9 @@ class Account(AbstractUser):
     handle = string(False)
     epoch = m.PositiveIntegerField(default=0)
 
+    def __str__(self):
+        return f"{self.handle} ({self.company.code})"
+
     class Meta:
         unique_together = ("company", "handle")
 

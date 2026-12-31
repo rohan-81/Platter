@@ -185,7 +185,7 @@ def filtered(r, k):
     return q
 
 
-def expanded(obj):
+def expanded(obj, stock_map=None):
     d = row(obj)
     if isinstance(obj, M.Document):
         d.update(ops.balance(obj), total=obj.snapshot["total"])
@@ -203,16 +203,20 @@ def expanded(obj):
                 i.recipe.yield_percent,
                 i.recipe.waste_percent,
                 ops.E.conversion(i.unit, i.material.unit),
+                i.fixed or i.material.fixed,
             )
             * (i.rate if i.rate is not None else i.material.rate)
         )
     if isinstance(obj, M.Material):
-        d["stock"] = (
-            scope(obj.company, "movement")
-            .filter(material=obj)
-            .aggregate(s=Sum("quantity"))["s"]
-            or 0
-        )
+        if stock_map is not None:
+            d["stock"] = stock_map.get(obj.pk, 0)
+        else:
+            d["stock"] = (
+                scope(obj.company, "movement")
+                .filter(material=obj)
+                .aggregate(s=Sum("quantity"))["s"]
+                or 0
+            )
     if isinstance(obj, M.PurchaseLine):
         d["total"] = ops.E.rounded(obj.quantity * obj.rate)
     if isinstance(obj, M.Recipe):
@@ -228,11 +232,25 @@ def expanded(obj):
                     obj.yield_percent,
                     obj.waste_percent,
                     ops.E.conversion(i.unit, i.material.unit),
+                    i.fixed or i.material.fixed,
                 )
                 * (i.rate if i.rate is not None else i.material.rate)
             )
         d["cost"] = total
     return d
+
+
+def stock_totals(company, items):
+    ids = [x.pk for x in items if isinstance(x, M.Material)]
+    if not ids:
+        return None
+    return {
+        row["material_id"]: row["s"] or 0
+        for row in scope(company, "movement")
+        .filter(material_id__in=ids)
+        .values("material_id")
+        .annotate(s=Sum("quantity"))
+    }
 
 
 class Records(Base):
@@ -243,13 +261,17 @@ class Records(Base):
         q = filtered(r, key)
         if r.GET.get("file"):
             gate(r.user, key, "export" if r.GET["file"] == "xlsx" else "print")
-            return download(r, key.title(), [expanded(x) for x in q], key)
+            items = list(q)
+            smap = stock_totals(r.user.company, items) if key == "material" else None
+            return download(r, key.title(), [expanded(x, smap) for x in items], key)
         limit = max(1, min(500, int(r.GET.get("limit", 25))))
         start = max(0, int(r.GET.get("offset", 0)))
+        items = list(q[start : start + limit])
+        smap = stock_totals(r.user.company, items) if key == "material" else None
         return Response(
             {
                 "count": q.count(),
-                "results": [expanded(x) for x in q[start : start + limit]],
+                "results": [expanded(x, smap) for x in items],
             }
         )
 
@@ -304,6 +326,10 @@ class Records(Base):
             o.synced = False
             o.save()
         obj.archived = True
+        if hasattr(obj, "revision"):
+            obj.revision += 1
+        if hasattr(obj, "updated_by"):
+            obj.updated_by = r.user
         obj.save()
         if key == "selection":
             ops.version_menu(r.user, obj.meal)
@@ -357,9 +383,9 @@ class Actions(Base):
                 (Decimal(str(x.get("price") or 0)) * int(x.get("guests") or 0), tax(x))
                 for x in meals
             ]
-            lines.append(
-                (Decimal(str(d.get("extras") or 0)), tax({"date": d.get("start")}))
-            )
+            extras = Decimal(str(d.get("extras") or 0))
+            if extras:
+                lines.append((extras, tax({"date": d.get("start")})))
             return Response(
                 ops.plain(ops.E.bill(lines, Decimal(str(d.get("discount") or 0))))
             )
@@ -419,25 +445,38 @@ class Actions(Base):
                         save(u, k, data)
                 return Response(changes)
             gate(u, k, "edit")
-            require(k in ("material", "dish", "ingredient"), "Unsupported operation")
+            allowed_bulk = {
+                "material": {"unit", "category", "default_supplier", "rate", "fixed"},
+                "dish": {"category", "subcategory", "chef", "price"},
+                "ingredient": {"material", "unit", "rate"},
+                "agencyrule": {"agency", "unit", "rate", "quantity"},
+            }
+            require(k in allowed_bulk, "Unsupported operation")
+            require(
+                isinstance(d.get("values"), dict) and bool(d["values"]),
+                "Select fields to update",
+            )
+            require(set(d["values"]) <= allowed_bulk[k], "Unsupported field")
             changes = []
             ingredients = []
             for item in d["items"]:
                 obj = get(c, k, item["id"])
                 require(item["revision"] == obj.revision, "Refresh before applying")
-                require(
-                    set(d["values"])
-                    <= set(
-                        "material unit category subcategory chef default_supplier rate price".split()
-                    ),
-                    "Unsupported field",
-                )
-                parse(c, k, d["values"], obj)
+                patch = dict(d["values"])
+                if (
+                    k == "dish"
+                    and "category" in patch
+                    and "subcategory" not in patch
+                    and obj.subcategory_id
+                    and str(obj.subcategory.category_id) != str(patch["category"])
+                ):
+                    patch["subcategory"] = None
+                parse(c, k, patch, obj)
                 changes.append(
                     dict(
                         id=obj.pk,
-                        before={n: row(obj)[n] for n in d["values"]},
-                        after=d["values"],
+                        before={n: row(obj)[n] for n in patch},
+                        after=patch,
                     )
                 )
                 if d.get("apply"):
@@ -445,7 +484,7 @@ class Actions(Base):
                         gate(u, "recipe", "create")
                         ingredients.append(obj)
                     else:
-                        save(u, k, dict(d["values"], revision=obj.revision), obj)
+                        save(u, k, dict(patch, revision=obj.revision), obj)
             if ingredients:
                 ops.revise_ingredients(u, ingredients, d["values"])
             return Response(changes)
@@ -485,14 +524,26 @@ class Actions(Base):
                 "Requirement changed. Refresh and retry.",
             )
             previous_supplier = obj.supplier_id
-            obj.quantity = Decimal(str(d["quantity"]))
-            obj.reason = d["reason"]
-            obj.approved = not d.get("release")
-            if not obj.approved:
+            if d.get("release"):
                 obj.quantity = obj.calculated
+                obj.approved = False
+            else:
+                require(
+                    "quantity" in d and d["quantity"] is not None,
+                    "Enter a quantity",
+                )
+                obj.quantity = Decimal(str(d["quantity"]))
+                obj.approved = True
+            obj.reason = d["reason"]
             for n in ["supplier", "godown"]:
-                if d.get(n):
-                    setattr(obj, n, get(c, "contact" if n == "supplier" else n, d[n]))
+                if n in d:
+                    setattr(
+                        obj,
+                        n,
+                        get(c, "contact" if n == "supplier" else n, d[n])
+                        if d[n]
+                        else None,
+                    )
             if "required_at" in d:
                 obj.required_at = parse(
                     c, "requirement", {"required_at": d["required_at"]}, obj
@@ -585,14 +636,24 @@ class Dashboard(Base):
         c = u.company
         gate(u, "dashboard")
         events = []
+        pending_menus = 0
         if allowed(u, "order"):
             from collections import defaultdict
 
             by_order = defaultdict(list)
             for meal in scope(c, "meal", True).select_related("tax"):
                 by_order[meal.order_id].append(meal)
+            selected_meals = set(
+                scope(c, "selection", True).values_list("meal_id", flat=True)
+            )
             for o in scope(c, "order", True).select_related("event_type", "tax"):
                 meals = by_order[o.pk]
+                needs_menu = (
+                    o.status not in ("Completed", "Cancelled")
+                    and any(m.pk not in selected_meals for m in meals)
+                )
+                if needs_menu:
+                    pending_menus += 1
                 totals = o.final or ops.sale(o, meals) if allowed(u, "cost") else {}
                 events.append(
                     dict(
@@ -607,6 +668,7 @@ class Dashboard(Base):
                         time=min([m.time for m in meals], default=None),
                         revenue=totals.get("taxable"),
                         cost=o.final.get("cost") if allowed(u, "cost") else None,
+                        needs_menu=needs_menu,
                     )
                 )
         inquiries = (
@@ -615,7 +677,12 @@ class Dashboard(Base):
             else []
         )
         return Response(
-            dict(events=events, inquiries=inquiries, today=timezone.localdate())
+            dict(
+                events=events,
+                inquiries=inquiries,
+                pending_menus=pending_menus,
+                today=timezone.localdate(),
+            )
         )
 
 

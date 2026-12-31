@@ -79,6 +79,18 @@ def estimate(o):
     return plain(totals)
 
 
+def material_rate(c, mat, supplier, day, override=None):
+    if override is not None:
+        return override
+    sr = (
+        scope(c, "supplierrate", True)
+        .filter(material=mat, supplier=supplier, effective__lte=day)
+        .order_by("-effective", "-id")
+        .first()
+    )
+    return sr.rate if sr else mat.rate
+
+
 def proposed(o, current):
     c = o.company
     rules = scope(c, "ratio", True)
@@ -137,16 +149,6 @@ def proposed(o, current):
                     if existing and existing.approved
                     else mat.default_supplier
                 )
-                sr = (
-                    scope(c, "supplierrate", True)
-                    .filter(
-                        material=mat,
-                        supplier=supplier,
-                        effective__lte=meal.date,
-                    )
-                    .order_by("-effective", "-id")
-                    .first()
-                )
                 amount = E.requirement(
                     i.quantity * s.quantity,
                     E.applicable(guests, rules),
@@ -165,26 +167,28 @@ def proposed(o, current):
                         unit=mat.unit.symbol,
                         supplier=supplier,
                         calculated=amount,
-                        rate=i.rate
-                        if i.rate is not None
-                        else sr.rate
-                        if sr
-                        else mat.rate,
+                        rate=material_rate(c, mat, supplier, meal.date, i.rate),
                     )
                 )
         for rule in E.matching(meal.guests, scope(c, "crockery", True), "material_id"):
             mat = rule.material
+            existing = current.get((meal.pk, None, mat.pk))
+            supplier = (
+                existing.supplier
+                if existing and existing.approved
+                else mat.default_supplier
+            )
             result.append(
                 dict(
                     meal=meal,
                     selection=None,
                     material=mat,
                     category="Crockery",
-                    supplier=mat.default_supplier,
+                    supplier=supplier,
                     name=mat.name,
                     unit=mat.unit.symbol,
                     calculated=rule.quantity,
-                    rate=mat.rate,
+                    rate=material_rate(c, mat, supplier, meal.date),
                 )
             )
     return result
@@ -336,11 +340,10 @@ def booking(user, data):
 
 
 def select(user, m, dish):
-    rule = (
-        scope(user.company, "price", True)
-        .filter(dish=dish, from_guests__lte=m.guests, to_guests__gte=m.guests)
-        .first()
+    rules = E.matching(
+        m.guests, scope(user.company, "price", True).filter(dish=dish)
     )
+    rule = rules[0] if rules else None
     return save(
         user,
         "selection",

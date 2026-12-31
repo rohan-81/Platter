@@ -115,7 +115,9 @@ function Value({ f, v }: { f?: Field; v: any }) {
     );
   if (typeof v === "object")
     return (
-      <span className="wrap">{v.total ? inr(v.total) : JSON.stringify(v)}</span>
+      <span className="wrap">
+        {v.total != null ? inr(v.total) : JSON.stringify(v)}
+      </span>
     );
   if (typeof v === "string" && v.includes("T") && /^\d{4}-/.test(v))
     return <>{new Date(v).toLocaleString("en-IN")}</>;
@@ -130,7 +132,7 @@ export function Details({
   record: Row;
   close: () => void;
 }) {
-  const { meta, open, book, can } = useApp();
+  const { meta, open, book, can, lang } = useApp();
   const nav = useNavigate();
   const [data, set] = useState<Row>(
     k === "requirement"
@@ -275,7 +277,9 @@ export function Details({
                     "&" +
                     k +
                     "=" +
-                    ref,
+                    ref +
+                    "&language=" +
+                    lang,
                   "pdf",
                 )
               }
@@ -478,13 +482,24 @@ function Batch({
             #{x.id}{" "}
             <Value
               f={meta.models[k].find((f) => f.name === field)}
-              v={x.before[field]}
+              v={x.before[field] ?? x.before.rate}
             />{" "}
             →{" "}
-            <Value
-              f={meta.models[k].find((f) => f.name === field)}
-              v={x.after[field]}
-            />
+            {supplierMode ? (
+              <span>
+                {inr(x.after.rate)} · {x.after.effective}
+              </span>
+            ) : (
+              <>
+                <Value
+                  f={meta.models[k].find((f) => f.name === field)}
+                  v={x.after[field]}
+                />
+                {"subcategory" in x.after && x.after.subcategory === null && (
+                  <small className="muted"> (subcategory cleared)</small>
+                )}
+              </>
+            )}
           </div>
         ))}
       </div>

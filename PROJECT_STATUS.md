@@ -1,6 +1,16 @@
 # Platter verification report
 
-**Release decision — local evaluation with synthetic data.** Development and verification ran on the local `development` branch. Production approval remains open. No remote push or production deployment was performed.
+**Release decision — audited on local branch `audit/functional-audit`.** `main` remains untouched at `2517c32` (no remote push or production deployment performed during this audit).
+
+See also: [Functional audit](docs/FUNCTIONAL_AUDIT.md) · [59-page coverage matrix](docs/REQUIREMENT_COVERAGE.md) · [Bug report](docs/BUG_REPORT.md) · [Test results](docs/TEST_RESULTS.md)
+
+## 2026-12-31 Complete Functional & Security Audit Update
+
+- Fixed 16 verified defects across pricing (`select()` default rule fallback), material sync (Crockery `SupplierRate` lookup), billing preview (omit zero `Extras`), requirement adjustment (`release` without `quantity` and clearing `supplier`/`godown`), bulk configuration (`allowed_bulk` per resource, auto-clear incompatible `subcategory` on dish category change, Page 51 `Assign agencies` bulk action, improved supplier-rate preview), record export security (mask price columns without `cost` right), archive audit (`revision`/`updated_by`), N+1 material stock query, `Account.__str__()`, graceful `503` when WeasyPrint native libs are missing on Windows, clean Purchase Order report `Total` row, Dashboard `pending_menus` count, and frontend `Lookup`/quick-add/`Value`/PDF language fixes.
+- Verification on isolated `test_neondb`: `manage.py check` (0 issues), `makemigrations --check --dry-run` (no changes), 18/18 non-WeasyPrint pytest tests passing (including 8 new audit regression tests), ESLint/Vitest (3/3)/TypeScript/Vite build passing, Playwright read-only 59-page route & 390/768/1440px responsive walk passing (1.3m).
+- Windows PDF assertions (`test_report`, `test_export_requires_matching_report_rights`, `scripts/report_check.py`) remain blocked locally due to missing MSYS2/Pango native libraries (Linux Docker image includes them). The mutating Playwright booking workflow was intentionally skipped against Neon `neondb` to protect live data; the equivalent lifecycle is verified in `test_workflow.py` and `test_audit_fixes.py` against `test_neondb`.
+
+---
 
 [Page inventory and routes](docs/pages.md) · [Acceptance specification](docs/SRS.md) · [Architecture and ER diagram](docs/design.md) · [API](docs/API.md) · [OpenAPI](docs/openapi.json) · [Calculation policies](docs/calculations.md) · [Installation](README.md)
 
