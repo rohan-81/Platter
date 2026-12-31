@@ -1,3 +1,4 @@
+from django.http import HttpResponse
 from django.urls import path, re_path
 from django.views.generic import TemplateView
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
@@ -5,6 +6,7 @@ from erp import views as v
 from erp.security import Session
 
 urlpatterns = [
+    path("healthz", lambda request: HttpResponse("ok", content_type="text/plain")),
     path("api/session/", Session.as_view()),
     path("api/meta/", v.Meta.as_view()),
     path("api/dashboard/", v.Dashboard.as_view()),

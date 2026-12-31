@@ -10,11 +10,17 @@ load_dotenv(ROOT / ".env")
 SECRET_KEY = os.environ["SECRET_KEY"]
 LOCAL_DEV = os.getenv("LOCAL_DEV") == "1"
 DEBUG = False
-APP_URL = os.environ["APP_URL"]
-ALLOWED_HOSTS = os.environ["ALLOWED_HOSTS"].split(",")
+APP_URL = os.environ["APP_URL"].rstrip("/")
+ALLOWED_HOSTS = [
+    h.strip() for h in os.environ["ALLOWED_HOSTS"].split(",") if h.strip()
+]
 CSRF_TRUSTED_ORIGINS = [APP_URL] + (
     ["http://127.0.0.1:3100", "http://localhost:3000"] if LOCAL_DEV else []
 )
+if not LOCAL_DEV:
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    USE_X_FORWARDED_HOST = False
+    SECURE_REDIRECT_EXEMPT = [r"^healthz$"]
 SECURE_SSL_REDIRECT = not LOCAL_DEV
 SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = not LOCAL_DEV
 SECURE_HSTS_SECONDS = 0 if LOCAL_DEV else 31536000
