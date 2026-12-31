@@ -106,6 +106,7 @@ class Meta(Base):
                 ),
                 role=u.role.name,
                 admin=u.role.administrator,
+                platform_admin=u.platform_admin,
                 rights=u.role.rights,
                 reports=u.role.reports,
                 states=M.STATES,
@@ -209,14 +210,19 @@ def expanded(obj, stock_map=None):
         )
     if isinstance(obj, M.Material):
         if stock_map is not None:
-            d["stock"] = stock_map.get(obj.pk, 0)
+            bucket = stock_map.get(obj.pk)
         else:
-            d["stock"] = (
-                scope(obj.company, "movement")
-                .filter(material=obj)
-                .aggregate(s=Sum("quantity"))["s"]
-                or 0
-            )
+            bucket = ops.material_stock(obj.company, [obj.pk]).get(obj.pk)
+        if bucket:
+            d["stock"] = bucket["available"]
+            d["received_stock"] = bucket["received"]
+            d["reserved_stock"] = bucket["reserved"]
+            d["consumed_stock"] = bucket["consumed"]
+        else:
+            d["stock"] = 0
+            d["received_stock"] = 0
+            d["reserved_stock"] = 0
+            d["consumed_stock"] = 0
     if isinstance(obj, M.PurchaseLine):
         d["total"] = ops.E.rounded(obj.quantity * obj.rate)
     if isinstance(obj, M.Recipe):
@@ -244,13 +250,7 @@ def stock_totals(company, items):
     ids = [x.pk for x in items if isinstance(x, M.Material)]
     if not ids:
         return None
-    return {
-        row["material_id"]: row["s"] or 0
-        for row in scope(company, "movement")
-        .filter(material_id__in=ids)
-        .values("material_id")
-        .annotate(s=Sum("quantity"))
-    }
+    return ops.material_stock(company, ids)
 
 
 class Records(Base):
@@ -560,6 +560,11 @@ class Actions(Base):
                 M.Order.objects.filter(pk=obj.meal.order_id).update(synced=False)
             log(u, obj, "adjusted", ops.plain(row(obj)))
             return Response(row(obj))
+        if op == "rollback-template":
+            gate(u, "template", "edit")
+            gate(u, "template", "approve")
+            ver = get(c, "templateversion", pk)
+            return Response(row(ops.rollback_template(u, ver, d.get("reason", ""))))
         if op == "pay":
             if d.get("kind") in ("Refund", "Cancellation credit"):
                 gate(u, "payment", "approve")
@@ -593,6 +598,9 @@ class Actions(Base):
         if op == "stock":
             gate(u, "requirement")
             return Response(ops.stock_plan(o, d.get("group", "Material")))
+        if op == "reserve":
+            gate(u, "requirement", "approve")
+            return Response(ops.reserve_stock(u, o, bool(d.get("release", False))))
         if op == "cost":
             gate(u, "cost")
             return Response(dict(final=bool(o.final), **ops.estimate(o)))
@@ -689,6 +697,149 @@ class Dashboard(Base):
 class Reports(Base):
     def get(self, r):
         return report(r)
+
+
+class Platform(Base):
+    """Platform-level super admin API. Never exposes private tenant business data."""
+
+    def _require_platform_admin(self, user):
+        require(user.platform_admin, "Platform administrator required")
+
+    def get(self, r):
+        if not r.user.platform_admin:
+            return Response({"error": "Platform administrator required"}, 403)
+        companies = []
+        for comp in M.Company.objects.order_by("id"):
+            qs = M.Account.objects.filter(company=comp)
+            admins = list(
+                qs.filter(role__administrator=True).values(
+                    "id", "handle", "email", "is_active"
+                )
+            )
+            companies.append(
+                dict(
+                    id=comp.pk,
+                    code=comp.code,
+                    name=comp.name,
+                    active=comp.active,
+                    address=comp.address,
+                    gstin=comp.gstin,
+                    user_count=qs.count(),
+                    active_user_count=qs.filter(is_active=True).count(),
+                    admins=admins,
+                )
+            )
+        settings_map = {
+            s.key: s.value for s in M.PlatformSetting.objects.order_by("key")
+        }
+        audits = list(
+            M.PlatformAudit.objects.select_related("actor", "target_company")
+            .order_by("-timestamp")[:100]
+            .values(
+                "id",
+                "timestamp",
+                "action",
+                "actor__handle",
+                "target_company__code",
+                "details",
+            )
+        )
+        return Response(
+            dict(companies=companies, settings=settings_map, audit=audits)
+        )
+
+    @transaction.atomic
+    def post(self, r):
+        u = r.user
+        if not u.platform_admin:
+            return Response({"error": "Platform administrator required"}, 403)
+        d = r.data
+        op = d.get("action")
+        if op == "create_company":
+            code = str(d.get("code", "")).strip().upper()
+            name = str(d.get("name", "")).strip()
+            handle = str(d.get("handle", "")).strip().lower()
+            email = str(d.get("email", "")).strip()
+            pw = str(d.get("password", ""))
+            require(code and name and handle and pw, "Enter code, name, admin username and password")
+            comp = M.Company.objects.create(
+                code=code,
+                name=name,
+                address=str(d.get("address", "")),
+                gstin=str(d.get("gstin", "")),
+            )
+            role = M.Role.objects.create(
+                company=comp, name="Company Admin", administrator=True
+            )
+            admin = M.Account(
+                company=comp, role=role, handle=handle, email=email
+            )
+            password(admin, pw)
+            M.PlatformAudit.objects.create(
+                actor=u,
+                action="create_company",
+                target_company=comp,
+                details={"code": code, "admin": handle},
+            )
+            return Response({"id": comp.pk, "code": comp.code}, 201)
+        if op == "toggle_company":
+            comp = M.Company.objects.select_for_update().filter(pk=d.get("id")).first()
+            if not comp:
+                raise NotFound()
+            new_state = bool(d.get("active"))
+            require(
+                new_state or comp.pk != u.company_id,
+                "Cannot deactivate your own active platform company",
+            )
+            comp.active = new_state
+            comp.save(update_fields=["active"])
+            if not new_state:
+                M.Account.objects.filter(company=comp).update(
+                    epoch=M.m.F("epoch") + 1
+                )
+            M.PlatformAudit.objects.create(
+                actor=u,
+                action="activate_company" if new_state else "deactivate_company",
+                target_company=comp,
+                details={"active": new_state},
+            )
+            return Response({"ok": True, "active": comp.active})
+        if op == "create_admin":
+            comp = M.Company.objects.select_for_update().filter(pk=d.get("company_id")).first()
+            if not comp:
+                raise NotFound()
+            handle = str(d.get("handle", "")).strip().lower()
+            email = str(d.get("email", "")).strip()
+            pw = str(d.get("password", ""))
+            require(handle and pw, "Enter admin username and password")
+            role = M.Role.objects.filter(company=comp, administrator=True).first()
+            if not role:
+                role = M.Role.objects.create(
+                    company=comp, name="Company Admin", administrator=True
+                )
+            acc = M.Account(company=comp, role=role, handle=handle, email=email)
+            password(acc, pw)
+            M.PlatformAudit.objects.create(
+                actor=u,
+                action="create_admin",
+                target_company=comp,
+                details={"handle": handle},
+            )
+            return Response({"id": acc.pk, "handle": acc.handle}, 201)
+        if op == "update_settings":
+            key = str(d.get("key", "")).strip()
+            val = d.get("value")
+            require(key and isinstance(val, dict), "Provide key and object value")
+            obj, _ = M.PlatformSetting.objects.update_or_create(
+                key=key, defaults={"value": val, "updated_by": u}
+            )
+            M.PlatformAudit.objects.create(
+                actor=u,
+                action="update_settings",
+                details={"key": key, "value": val},
+            )
+            return Response({"key": obj.key, "value": obj.value})
+        raise NotFound()
 
 
 class IntakeThrottle(LoginThrottle):

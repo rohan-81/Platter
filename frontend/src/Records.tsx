@@ -39,7 +39,7 @@ import { Button } from "./components/ui/button";
 const columns: Record<string, string> = {
   order: "name start venue customer status",
   contact: "name business_name mobile category email",
-  material: "name category unit rate stock default_supplier",
+  material: "name category unit rate stock reserved_stock default_supplier",
   inquiry: "name date event venue guests status",
   selection: "meal dish quantity rate mode chef agency",
   requirement:
@@ -122,6 +122,97 @@ function Value({ f, v }: { f?: Field; v: any }) {
   if (typeof v === "string" && v.includes("T") && /^\d{4}-/.test(v))
     return <>{new Date(v).toLocaleString("en-IN")}</>;
   return <>{String(v)}</>;
+}
+function TemplateVersions({
+  templateId,
+  onRestored,
+}: {
+  templateId: number;
+  onRestored: () => void;
+}) {
+  const { can, t } = useApp();
+  const [preview, setPreview] = useState<Row | null>(null);
+  const [reason, setReason] = useState("");
+  const [busy, wait] = useState(false);
+  const q = useData(records("templateversion", { template: templateId, sort: "-version_number" }));
+  const versions: Row[] = q.data?.results || [];
+  if (!versions.length) return null;
+  return (
+    <div className="mt-4 mb-4">
+      <h3>{t("Version history")}</h3>
+      <div className="scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>v#</th>
+              <th>{t("Name")}</th>
+              <th>Reason</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {versions.map((v) => (
+              <tr key={v.id}>
+                <td>v{v.version_number}</td>
+                <td>{v.name}</td>
+                <td>{v.reason || "—"}</td>
+                <td className="actions">
+                  <button
+                    type="button"
+                    className="text-link"
+                    onClick={() => setPreview(preview?.id === v.id ? null : v)}
+                  >
+                    Preview
+                  </button>
+                  {can("template", "edit") && can("template", "approve") && (
+                    <Button
+                      variant="outline"
+                      disabled={busy}
+                      onClick={async () => {
+                        wait(true);
+                        const ok = await run(
+                          () =>
+                            action("rollback-template", {
+                              id: v.id,
+                              reason:
+                                reason || "Rolled back to v" + v.version_number,
+                            }),
+                          "Template restored to v" + v.version_number,
+                        );
+                        wait(false);
+                        if (ok) onRestored();
+                      }}
+                    >
+                      {t("Restore version")}
+                    </Button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {can("template", "edit") && can("template", "approve") && (
+        <input
+          className="mt-2"
+          placeholder="Rollback reason (optional)"
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+        />
+      )}
+      {preview && (
+        <div className="card padded mt-2">
+          <small className="muted">
+            Preview v{preview.version_number} · {preview.name}
+          </small>
+          <div
+            className="rich mt-2"
+            dangerouslySetInnerHTML={{ __html: preview.body || "" }}
+          />
+        </div>
+      )}
+    </div>
+  );
 }
 export function Details({
   k,
@@ -288,6 +379,9 @@ export function Details({
             </Button>
           )}
         </div>
+        {k === "template" && (
+          <TemplateVersions templateId={ref} onRestored={close} />
+        )}
         {k === "recipe" && (
           <div className="actions mb-4">
             <Lookup

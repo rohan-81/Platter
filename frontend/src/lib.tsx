@@ -21,6 +21,7 @@ export type Meta = {
   company: Row;
   profile: Row;
   admin: boolean;
+  platform_admin?: boolean;
   role: string;
   models: Record<string, Field[]>;
   states: string[];

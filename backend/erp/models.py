@@ -67,6 +67,7 @@ class Company(m.Model):
     logo = text()
     address = text()
     gstin = string()
+    active = flag(True)
     settings = multi()
 
 
@@ -87,6 +88,7 @@ class Account(AbstractUser):
     role = fk(Role)
     handle = string(False)
     epoch = m.PositiveIntegerField(default=0)
+    platform_admin = flag()
 
     def __str__(self):
         return f"{self.handle} ({self.company.code})"
@@ -587,3 +589,50 @@ class CostSnapshot(Record):
     order = fk(Order)
     final = flag()
     totals = multi()
+
+
+class StockReservation(Record):
+    order = fk(Order)
+    meal = fk(Meal)
+    requirement = fk(Requirement, True)
+    material = fk(Material)
+    quantity = qty()
+    consumed = flag()
+    released = flag()
+
+    class Meta:
+        indexes = [
+            m.Index(fields=["company", "material", "consumed", "released"]),
+            m.Index(fields=["company", "order"]),
+        ]
+
+
+class TemplateVersion(Record):
+    template = fk(Template)
+    version_number = count()
+    name = string(False)
+    hindi = string()
+    gujarati = string()
+    body = text()
+    body_hi = text()
+    body_gu = text()
+    default = flag()
+    reason = string()
+
+    class Meta:
+        unique_together = ("template", "version_number")
+
+
+class PlatformSetting(m.Model):
+    key = string(False, unique=True)
+    value = multi()
+    updated_by = fk(Account, True)
+    updated_at = m.DateTimeField(auto_now=True)
+
+
+class PlatformAudit(m.Model):
+    actor = fk(Account, True)
+    action = string(False)
+    target_company = fk(Company, True)
+    timestamp = m.DateTimeField(auto_now_add=True)
+    details = multi()

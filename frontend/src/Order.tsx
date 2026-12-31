@@ -334,7 +334,7 @@ export function Order({ id }: { id: number }) {
           </span>
         </div>
       )}
-      {tab === 21 && <Stock id={id} />}
+      {tab === 21 && <OrderStock id={id} />}
       {tab === 22 && (
         <Button className="mb-4" onClick={() => call("rules")}>
           Apply staffing rules
@@ -449,19 +449,29 @@ export function Order({ id }: { id: number }) {
     </>
   );
 }
-function Stock({ id }: { id: number }) {
+function OrderStock({ id }: { id: number }) {
+  const { t, can } = useApp();
   const [group, set] = useState("Material");
   const [show, toggle] = useState(false);
+  const [busy, wait] = useState(false);
   const q = useQuery({
     queryKey: ["stock", id, group],
     queryFn: () => action("stock", { id, group }),
     enabled: show,
   });
+  async function reserve(release = false) {
+    wait(true);
+    await run(
+      () => action("reserve", { id, release }),
+      release ? "Reservations released" : "Stock reserved",
+    );
+    wait(false);
+  }
   return (
     <div className="card mb-4 padded">
       <div className="actions">
         <button className="text-link" onClick={() => toggle(!show)}>
-          {show ? "Hide" : "Show"} purchase requirements
+          {t(show ? "Hide purchase requirements" : "Show purchase requirements")}
         </button>
         <select
           aria-label="Group by"
@@ -486,6 +496,24 @@ function Stock({ id }: { id: number }) {
             </option>
           ))}
         </select>
+        {can("requirement", "approve") && (
+          <>
+            <Button
+              disabled={busy}
+              variant="outline"
+              onClick={() => reserve(false)}
+            >
+              {t("Reserve stock")}
+            </Button>
+            <Button
+              disabled={busy}
+              variant="ghost"
+              onClick={() => reserve(true)}
+            >
+              {t("Release reservations")}
+            </Button>
+          </>
+        )}
       </div>
       {show &&
         (!q.data ? (
@@ -493,8 +521,8 @@ function Stock({ id }: { id: number }) {
         ) : (
           <>
             <p className="muted mt-3">
-              Stock is shared across orders. This calculation does not reserve
-              it.
+              Available stock subtracts active reservations held by other
+              confirmed events.
             </p>
             <div className="scroll">
               <table>
@@ -502,9 +530,10 @@ function Stock({ id }: { id: number }) {
                   <tr>
                     <th>{group}</th>
                     <th>Item</th>
-                    <th>Required</th>
-                    <th>From stock</th>
-                    <th>To buy</th>
+                    <th>{t("Required")}</th>
+                    <th>{t("Reserved")}</th>
+                    <th>{t("From stock")}</th>
+                    <th>{t("To buy")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -515,6 +544,7 @@ function Stock({ id }: { id: number }) {
                       <td>
                         {x.required} {x.unit}
                       </td>
+                      <td>{x.reserved ?? 0}</td>
                       <td>{x.stock}</td>
                       <td>{x.purchase}</td>
                     </tr>

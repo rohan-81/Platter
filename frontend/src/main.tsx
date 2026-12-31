@@ -60,6 +60,8 @@ const Upcoming = lazy(() =>
 import { Order, Cost } from "./Order";
 import { Table, Reports, Analytics } from "./Records";
 import { Brand, Login, Shared, Wizard, Editor } from "./Forms";
+import { PlatformConsole } from "./Platform";
+import { ShieldCheck } from "lucide-react";
 import "@fontsource-variable/inter";
 import "@fontsource-variable/manrope";
 import "@fontsource/noto-sans-gujarati";
@@ -303,6 +305,19 @@ function Workspace({ meta }: { meta: Meta }) {
                 })}
               </div>
             ))}
+            {meta.platform_admin && (
+              <div>
+                <h4>{t("Platform admin")}</h4>
+                <Link
+                  title="Platform admin"
+                  className={loc.pathname === "/platform" ? "active" : ""}
+                  to="/platform"
+                >
+                  <ShieldCheck size={19} />
+                  <span>{t("Platform admin")}</span>
+                </Link>
+              </div>
+            )}
           </nav>
           <button className="user" onClick={() => pop("profile")}>
             <b>
@@ -378,7 +393,13 @@ function Workspace({ meta }: { meta: Meta }) {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.2 }}
           >
-            {!can(current.key) ? (
+            {loc.pathname === "/platform" ? (
+              meta.platform_admin ? (
+                <PlatformConsole />
+              ) : (
+                <div className="empty">Access restricted</div>
+              )
+            ) : !can(current.key) ? (
               <div className="empty">Access restricted</div>
             ) : orderId && id === 18 ? (
               <Order id={orderId} />

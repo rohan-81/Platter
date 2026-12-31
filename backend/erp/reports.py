@@ -6,6 +6,7 @@ from openpyxl import Workbook, load_workbook
 from rest_framework.response import Response
 
 from .catalog import fields, save, scope
+from .pdf import render_pdf
 from .printouts import projected_html, EXTRA_STYLE, style_sheet
 from .operations import E, balance
 from .security import allowed, gate, require
@@ -90,15 +91,130 @@ def download(r, title, rows, key, notes="", language="en"):
             "price rate total tax taxable discount cost profit amount extras balance paid credits subtotal".split()
         )
     defaults = {
-        "hi": "कार्यक्रम दिनांक ग्राहक भोजन श्रेणी व्यंजन मात्रा सामग्री इकाई आपूर्तिकर्ता स्थान अतिथि मूल्य कर कुल भुगतान शेष राशि",
-        "gu": "પ્રસંગ તારીખ ગ્રાહક ભોજન શ્રેણી વાનગી જથ્થો સામગ્રી એકમ પુરવઠાકાર સ્થળ મહેમાનો કિંમત કર કુલ ચૂકવેલ બાકી રકમ",
+        "hi": {
+            "event": "कार्यक्रम",
+            "date": "दिनांक",
+            "customer": "ग्राहक",
+            "meal": "भोजन",
+            "category": "श्रेणी",
+            "dish": "व्यंजन",
+            "quantity": "मात्रा",
+            "material": "सामग्री",
+            "unit": "इकाई",
+            "supplier": "आपूर्तिकर्ता",
+            "venue": "स्थान",
+            "guests": "अतिथि",
+            "price": "मूल्य",
+            "rate": "दर",
+            "tax": "कर",
+            "taxable": "कर योग्य",
+            "subtotal": "उप-योग",
+            "discount": "छूट",
+            "total": "कुल",
+            "paid": "भुगतान",
+            "credits": "क्रेडिट",
+            "balance": "शेष राशि",
+            "amount": "राशि",
+            "status": "स्थिति",
+            "manager": "प्रबंधक",
+            "chef": "रसोइया",
+            "agency": "एजेंसी",
+            "kitchen": "रसोई",
+            "godown": "गोदाम",
+            "notes": "टिप्पणियाँ",
+            "english": "अंग्रेज़ी",
+            "hindi": "हिन्दी",
+            "gujarati": "गुजराती",
+            "description": "विवरण",
+            "counter": "काउंटर",
+            "serving": "परोसना",
+            "place": "जगह",
+            "role": "भूमिका",
+            "shift": "शिफ्ट",
+            "required": "आवश्यक",
+            "assigned": "नियुक्त",
+            "phone": "फ़ोन",
+            "address": "पता",
+            "email": "ईमेल",
+            "time": "समय",
+            "waste_percent": "अपव्यय %",
+            "number": "क्रमांक",
+            "item": "मद",
+            "receipt": "रसीद",
+            "invoice": "बिल",
+            "type": "प्रकार",
+            "reference": "संदर्भ",
+            "po": "खरीद आदेश",
+            "extras": "अतिरिक्त शुल्क",
+            "package": "पैकेज",
+            "version": "संस्करण",
+            "signature": "हस्ताक्षर",
+            "feedback": "प्रतिक्रिया",
+            "checked": "जाँचा गया",
+        },
+        "gu": {
+            "event": "પ્રસંગ",
+            "date": "તારીખ",
+            "customer": "ગ્રાહક",
+            "meal": "ભોજન",
+            "category": "શ્રેણી",
+            "dish": "વાનગી",
+            "quantity": "જથ્થો",
+            "material": "સામગ્રી",
+            "unit": "એકમ",
+            "supplier": "પુરવઠાકાર",
+            "venue": "સ્થળ",
+            "guests": "મહેમાનો",
+            "price": "કિંમત",
+            "rate": "ભાવ",
+            "tax": "કર",
+            "taxable": "કરપાત્ર",
+            "subtotal": "પેટા કુલ",
+            "discount": "વળતર",
+            "total": "કુલ",
+            "paid": "ચૂકવેલ",
+            "credits": "ક્રેડિટ",
+            "balance": "બાકી રકમ",
+            "amount": "રકમ",
+            "status": "સ્થિતિ",
+            "manager": "વ્યવસ્થાપક",
+            "chef": "રસોઇયા",
+            "agency": "એજન્સી",
+            "kitchen": "રસોડું",
+            "godown": "ગોડાઉન",
+            "notes": "નોંધો",
+            "english": "અંગ્રેજી",
+            "hindi": "હિન્દી",
+            "gujarati": "ગુજરાતી",
+            "description": "વિગત",
+            "counter": "કાઉન્ટર",
+            "serving": "પીરસવાનું",
+            "place": "જગ્યા",
+            "role": "ભૂમિકા",
+            "shift": "પાળી",
+            "required": "જરૂરી",
+            "assigned": "ફાળવેલ",
+            "phone": "ફોન",
+            "address": "સરનામું",
+            "email": "ઈમેલ",
+            "time": "સમય",
+            "waste_percent": "બગાડ %",
+            "number": "નંબર",
+            "item": "વસ્તુ",
+            "receipt": "રસીદ",
+            "invoice": "બિલ",
+            "type": "પ્રકાર",
+            "reference": "સંદર્ભ",
+            "po": "ખરીદી ઓર્ડર",
+            "extras": "વધારાનો ખર્ચ",
+            "package": "પેકેજ",
+            "version": "આવૃત્તિ",
+            "signature": "સહી",
+            "feedback": "પ્રતિભાવ",
+            "checked": "તપાસાયેલ",
+        },
     }
-    labels = dict(
-        zip(
-            "event date customer meal category dish quantity material unit supplier venue guests price tax total paid balance amount".split(),
-            defaults.get(language, "").split(),
-        )
-    )
+    labels = dict(defaults.get(language, {}))
     labels.update(
         {
             l.field: getattr(l, {"hi": "hindi", "gu": "gujarati"}.get(language, "name"))
@@ -174,14 +290,12 @@ def download(r, title, rows, key, notes="", language="en"):
     )
     body += notes + "<p>" + esc(layout.footer if layout else "") + "</p>"
     try:
-        from weasyprint import HTML
-    except OSError as exc:
-        return Response(
-            {"error": f"PDF engine unavailable on this host: {exc}"}, status=503
-        )
+        pdf_bytes = render_pdf(body)
+    except RuntimeError as exc:
+        return Response({"error": str(exc)}, status=503)
 
     return HttpResponse(
-        HTML(string=body).write_pdf(),
+        pdf_bytes,
         content_type="application/pdf",
         headers={"Content-Disposition": 'inline; filename="platter.pdf"'},
     )

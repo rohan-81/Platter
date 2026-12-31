@@ -4,6 +4,16 @@
 
 See also: [Functional audit](docs/FUNCTIONAL_AUDIT.md) · [59-page coverage matrix](docs/REQUIREMENT_COVERAGE.md) · [Bug report](docs/BUG_REPORT.md) · [Test results](docs/TEST_RESULTS.md)
 
+## 2026-12-31 Gap-Closure & Full Verification Update
+
+- **59/59 primary pages PASS** (Pages 24, 26, 27 upgraded from PARTIAL to PASS after adding Windows-compatible PDF rendering).
+- **Windows PDF generation:** Added [pdf.py](file:///e:/Platter/backend/erp/pdf.py) (WeasyPrint first on Linux Docker, automatic headless Chromium fallback with bundled Noto Gujarati/Devanagari/Inter `.woff2` fonts on Windows). Verified `en`/`hi`/`gu` PDF output (`%PDF-` / `%%EOF`, `94,777` bytes standalone).
+- **Multilingual support:** Expanded `hi`/`gu` UI dictionary (`pages.ts`) and 59 translated report headers (`reports.py`). Verified by Vitest (4/4) and Playwright live switching + translated PDFs.
+- **Cross-event stock reservation:** Added `StockReservation` model, `material_stock()`, `reserve_stock()` (atomic tenant lock + over-allocation guard + concurrency test), auto-release on `Cancelled`, auto-consume on `Completed`, `/api/actions/reserve/`, and Material allocation UI controls.
+- **Template version rollback:** Added `TemplateVersion` model, automatic snapshots on create/edit, `POST /api/actions/rollback-template/` (`template:edit+approve`, sanitized restore, history preserved, audit logged), and UI `TemplateVersions` preview/restore panel.
+- **Platform Super Admin console:** Added `Account.platform_admin`, `Company.active` (enforced on login/refresh/JWT auth), `PlatformSetting`, `PlatformAudit`, `/api/platform/` (strictly separated from tenant business data), and `/platform` UI.
+- **Verification:** `manage.py check` (0 issues), `makemigrations --check --dry-run` (no changes), **full pytest suite 34/34 passed** (0 failed, 0 skipped), ESLint/Vitest (4/4)/TypeScript/Vite build passed, **full mutating Playwright E2E passed** (1.9m) on isolated `platter_e2e` (cleaned up afterward). Live `neondb` remains untouched; migration `0003` has not yet been applied to `neondb`.
+
 ## 2026-12-31 Complete Functional & Security Audit Update
 
 - Fixed 16 verified defects across pricing (`select()` default rule fallback), material sync (Crockery `SupplierRate` lookup), billing preview (omit zero `Extras`), requirement adjustment (`release` without `quantity` and clearing `supplier`/`godown`), bulk configuration (`allowed_bulk` per resource, auto-clear incompatible `subcategory` on dish category change, Page 51 `Assign agencies` bulk action, improved supplier-rate preview), record export security (mask price columns without `cost` right), archive audit (`revision`/`updated_by`), N+1 material stock query, `Account.__str__()`, graceful `503` when WeasyPrint native libs are missing on Windows, clean Purchase Order report `Total` row, Dashboard `pending_menus` count, and frontend `Lookup`/quick-add/`Value`/PDF language fixes.

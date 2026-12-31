@@ -124,7 +124,10 @@ class Session(APIView):
             try:
                 t = RefreshToken(r.COOKIES.get("refresh", ""))
                 u = Account.objects.select_for_update().get(
-                    pk=t["user_id"], is_active=True, epoch=t["epoch"]
+                    pk=t["user_id"],
+                    is_active=True,
+                    company__active=True,
+                    epoch=t["epoch"],
                 )
                 if op == "refresh":
                     return cookies(u, t)
@@ -154,6 +157,7 @@ class Session(APIView):
             return Response({"ok": True})
         u = Account.objects.filter(
             company__code__iexact=d.get("code", ""),
+            company__active=True,
             handle=d.get("handle", "").lower(),
             is_active=True,
         ).first()

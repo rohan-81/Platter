@@ -27,10 +27,10 @@ Legend: `PASS` (implemented & verified) · `PARTIAL` (works with documented scop
 | 21 | Material allocation | `/material-allocation` | `requirement` | PASS (FIXED) | Idempotent sync, stale-preview check, Crockery `SupplierRate`, fixed `adjust` release & clear |
 | 22 | Labour & agencies | `/labour-agencies` | `staffing` | PASS | Rule application, overnight conflict checks, approval gating |
 | 23 | Dish costing | `/dish-costing` | `cost` | PASS | Verified decimal math (ingredient/wastage/yield/staffing/tax/discount/margin) |
-| 24 | Booking reports | `/booking-reports` | `reports` | PARTIAL | 50 selectors preview & Excel pass; Windows PDF returns HTTP `503` (works on Linux Docker) |
+| 24 | Booking reports | `/booking-reports` | `reports` | PASS (FIXED) | 50 selectors preview, Excel, and PDF (`en`/`hi`/`gu`) verified on Windows via Chromium fallback & Linux via WeasyPrint |
 | 25 | Purchase orders | `/purchase-orders` | `purchase` | PASS (FIXED) | Approve/receive, duplicate receipt blocked; PO report Total row cleaned |
-| 26 | Date-wise reports | `/date-wise-reports` | `reports` | PARTIAL | Expanded date/entity filters; same PDF host caveat on Windows |
-| 27 | All data reports | `/all-data-reports` | `reports` | PARTIAL | Full selector access; same PDF host caveat on Windows |
+| 26 | Date-wise reports | `/date-wise-reports` | `reports` | PASS (FIXED) | Expanded date/entity filters; preview, Excel & PDF verified |
+| 27 | All data reports | `/all-data-reports` | `reports` | PASS (FIXED) | Full selector access; preview, Excel & PDF verified |
 | 28 | Terms & conditions | `/terms-conditions` | `template` | PASS | Sanitized rich text (`nh3`), en/hi/gu, default flag |
 | 29 | Fixed material notes | `/fixed-material-notes` | `template` | PASS | Scoped template group `Fixed` |
 | 30 | Crockery notes | `/crockery-notes` | `template` | PASS | Scoped template group `Crockery` |

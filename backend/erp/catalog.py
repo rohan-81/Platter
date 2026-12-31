@@ -32,6 +32,8 @@ READ = {
     "menuversion",
     "costsnapshot",
     "invoiceitem",
+    "stockreservation",
+    "templateversion",
 }
 PRIVATE = {
     "account": "handle first_name last_name email role is_active",
@@ -501,6 +503,10 @@ def save(user, k, data, obj=None, internal=False):
         from .operations import version_menu
 
         version_menu(user, instance.meal)
+    if k == "template":
+        from .operations import version_template
+
+        version_template(user, instance, "Edit" if obj else "Initial version")
     if k == "meal" and obj:
         from .operations import sale
 

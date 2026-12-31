@@ -299,7 +299,10 @@ def transition(user, o, status, reason=""):
         if status in ["Ready", "In progress", "Completed"]:
             require(o.synced, "Synchronize requirements first")
         if status == "Completed":
+            consume_reservations(user, o)
             o.final = version_cost(user, o, True).totals
+    if status == "Cancelled":
+        release_reservations(user, o)
     o.status = status
     o.revision += 1
     o.updated_by = user
@@ -504,11 +507,172 @@ def version_cost(user, o, final=False):
     )
 
 
+def material_stock(company, material_ids=None):
+    """Single source of truth for received, reserved, consumed and available inventory."""
+    mov_q = scope(company, "movement")
+    res_q = scope(company, "stockreservation").filter(released=False)
+    if material_ids is not None:
+        mov_q = mov_q.filter(material_id__in=material_ids)
+        res_q = res_q.filter(material_id__in=material_ids)
+    data = defaultdict(
+        lambda: dict(received=D(0), reserved=D(0), consumed=D(0), available=D(0))
+    )
+    for row_item in mov_q.values("material_id", "quantity"):
+        data[row_item["material_id"]]["received"] += row_item["quantity"]
+    for row_item in res_q.values("material_id", "quantity", "consumed"):
+        if row_item["consumed"]:
+            data[row_item["material_id"]]["consumed"] += row_item["quantity"]
+        else:
+            data[row_item["material_id"]]["reserved"] += row_item["quantity"]
+    for bucket in data.values():
+        bucket["available"] = (
+            bucket["received"] - bucket["reserved"] - bucket["consumed"]
+        )
+    return data
+
+
+def release_reservations(user, o):
+    active = list(
+        scope(o.company, "stockreservation").filter(
+            order=o, released=False, consumed=False
+        )
+    )
+    for item in active:
+        item.released = True
+        item.revision += 1
+        item.updated_by = user
+        item.save()
+    if active:
+        log(user, o, "stock released", {"count": len(active)})
+    return len(active)
+
+
+def consume_reservations(user, o):
+    active = list(
+        scope(o.company, "stockreservation").filter(
+            order=o, released=False, consumed=False
+        )
+    )
+    for item in active:
+        item.consumed = True
+        item.revision += 1
+        item.updated_by = user
+        item.save()
+    if active:
+        log(user, o, "stock consumed", {"count": len(active)})
+    return len(active)
+
+
+def reserve_stock(user, o, release=False):
+    """Reserve available received stock for a confirmed, synced order under tenant lock."""
+    c = o.company
+    if release:
+        require(o.status != "Completed", "Completed order stock is already consumed")
+        return {"released": release_reservations(user, o)}
+    require(
+        o.synced and o.status in M.STATES[3:7],
+        "Confirm and synchronize the order before reserving stock",
+    )
+    needed_rows = [
+        r
+        for r in children(o, "requirement").select_related("material", "meal")
+        if r.material_id and r.quantity > 0
+    ]
+    require(needed_rows, "No material requirements to reserve")
+    # Release existing active reservations for this order so re-reservation is idempotent
+    release_reservations(user, o)
+    balances = material_stock(c, {r.material_id for r in needed_rows})
+    needed_by_mat = defaultdict(D)
+    for r in needed_rows:
+        needed_by_mat[r.material_id] += r.quantity
+    for mid, total_qty in needed_by_mat.items():
+        avail = balances[mid]["available"]
+        if total_qty > avail:
+            mat = M.Material.objects.get(pk=mid)
+            require(
+                False,
+                f"Insufficient available stock for {mat.name}: need {total_qty}, available {avail}",
+            )
+    created = []
+    for r in needed_rows:
+        obj = M.StockReservation.objects.create(
+            company=c,
+            order=o,
+            meal=r.meal,
+            requirement=r,
+            material=r.material,
+            quantity=r.quantity,
+            created_by=user,
+            updated_by=user,
+        )
+        created.append(row(obj))
+    log(user, o, "stock reserved", {"count": len(created)})
+    return {"reserved": len(created), "items": plain(created)}
+
+
+def version_template(user, template, reason=""):
+    last = (
+        scope(user.company, "templateversion")
+        .filter(template=template)
+        .order_by("-version_number")
+        .first()
+    )
+    num = (last.version_number + 1) if last else 1
+    return M.TemplateVersion.objects.create(
+        company=user.company,
+        template=template,
+        version_number=num,
+        name=template.name,
+        hindi=template.hindi,
+        gujarati=template.gujarati,
+        body=template.body,
+        body_hi=template.body_hi,
+        body_gu=template.body_gu,
+        default=template.default,
+        reason=reason,
+        created_by=user,
+        updated_by=user,
+    )
+
+
+def rollback_template(user, version, reason=""):
+    from .catalog import clean_html
+
+    t = version.template
+    t.name = version.name
+    t.hindi = version.hindi
+    t.gujarati = version.gujarati
+    t.body = clean_html(version.body)
+    t.body_hi = clean_html(version.body_hi)
+    t.body_gu = clean_html(version.body_gu)
+    t.default = version.default
+    t.revision += 1
+    t.updated_by = user
+    t.save()
+    if t.default:
+        scope(user.company, "template").filter(
+            kind=t.kind, order=t.order, default=True
+        ).exclude(pk=t.pk).update(default=False)
+    note = reason.strip() or f"Rolled back to v{version.version_number}"
+    snap = version_template(user, t, note)
+    log(
+        user,
+        t,
+        "rollback",
+        {"restored_version": version.version_number, "new_version": snap.version_number, "reason": note},
+    )
+    return t
+
+
 def stock_plan(o, group):
-    """Stock is compared once per material within this order, without reserving it."""
-    available = defaultdict(D)
-    for x in scope(o.company, "movement").values("material_id", "quantity"):
-        available[x["material_id"]] += x["quantity"]
+    """Compare requirements against stock available after other events' active reservations."""
+    balances = material_stock(o.company)
+    # Add back this order's own active reservations so it isn't double-subtracted
+    for own in scope(o.company, "stockreservation").filter(
+        order=o, released=False, consumed=False
+    ):
+        balances[own.material_id]["available"] += own.quantity
+    available = {mid: max(D(0), b["available"]) for mid, b in balances.items()}
     groups = {}
     for r in children(o, "requirement").select_related(
         "selection__dish", "material", "meal__meal_type", "supplier", "godown", "agency"
@@ -533,11 +697,13 @@ def stock_plan(o, group):
                 unit=r.unit,
                 required=D(0),
                 stock=D(0),
+                reserved=balances[r.material_id]["reserved"] if r.material_id else D(0),
                 purchase=D(0),
             ),
         )
-        stock = min(r.quantity, available[r.material_id])
-        available[r.material_id] -= stock
+        stock = min(r.quantity, available.get(r.material_id, D(0)))
+        if r.material_id in available:
+            available[r.material_id] -= stock
         line["required"] += r.quantity
         line["stock"] += stock
         line["purchase"] += r.quantity - stock

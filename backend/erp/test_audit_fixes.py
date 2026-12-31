@@ -474,17 +474,15 @@ def test_independent_full_cost_and_billing_math(user):
     assert kg.archived is True and kg.revision == old_rev + 1 and kg.updated_by_id == user.pk
 
 
-def test_pdf_unavailable_returns_503_instead_of_500(user):
-    import sys
+def test_pdf_unavailable_returns_503_instead_of_500(user, monkeypatch):
+    from . import reports
 
+    def fail(_html):
+        raise RuntimeError("PDF engine unavailable: mocked")
+
+    monkeypatch.setattr(reports, "render_pdf", fail)
     api = APIClient()
     api.force_authenticate(user)
-    try:
-        from weasyprint import HTML  # noqa: F401
-        pytest.skip("WeasyPrint native libraries are available on this host")
-    except OSError:
-        pass
-    assert sys.platform == "win32" or True
     res = api.get("/api/report/?name=Booking%20report&file=pdf")
     assert res.status_code == 503 and "PDF engine unavailable" in res.json()["error"]
 

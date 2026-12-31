@@ -14,6 +14,7 @@ urlpatterns = [
     path("api/records/<str:key>/<int:pk>/", v.Detail.as_view()),
     path("api/actions/<str:op>/", v.Actions.as_view()),
     path("api/report/", v.Reports.as_view()),
+    path("api/platform/", v.Platform.as_view()),
     path("api/public/<str:token>/", v.Public.as_view()),
     path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
     path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema")),

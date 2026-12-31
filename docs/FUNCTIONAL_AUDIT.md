@@ -1,43 +1,26 @@
 # Functional Audit — Platter Catering ERP
 
 **Audit date:** 2026-12-31  
-**Branch:** `audit/functional-audit` (local checkpoint; `main` untouched at `2517c32`; no remote push)  
-**Scope:** Full source inspection of all 59 primary pages (plus 17 supporting routes), Django REST API, calculation engine, reporting layer, database schema, security controls, and frontend workflows.
+**Branch:** `audit/functional-audit` (local only; `main` untouched at `2517c32`; no remote push or deploy)  
+**Scope:** All 59 primary pages (plus 17 supporting routes), Windows PDF generation, multilingual support, cross-event stock reservation, template version rollback, Platform Super Admin console, full pytest suite, and isolated Playwright E2E.
 
-## Architecture Summary
+## Current Status Summary
 
-| Layer | Implementation |
-|---|---|
-| Backend | Django 5.2 + DRF + SimpleJWT (HttpOnly cookies + `epoch` revocation + CSRF) |
-| Database | PostgreSQL (`neondb` on Neon Singapore for runtime; isolated `test_neondb` for pytest) |
-| Frontend | React 19 + TypeScript + Vite 8 + Tailwind v4 + TanStack Query/Table + FullCalendar + Recharts |
-| Single-origin | Django serves `/api/*` and SPA `frontend/dist` via WhiteNoise + Waitress (`scripts/serve.py` in Docker) |
-| Record API | 50 company-scoped resources via `/api/records/<key>/` with dynamic `/api/meta/` field schema |
-| Action API | 14 transactional endpoints under `/api/actions/<op>/` |
-| Reporting | 50 named report selectors under `/api/report/` (preview JSON, Excel via OpenPyXL, PDF via WeasyPrint) |
-
-## Audit Status Breakdown
-
-| Area | Status | Notes |
+| Area | Status | Evidence |
 |---|---|---|
-| Multi-tenancy & auth | PASS | Company lock (`select_for_update`), scoped querysets/relations, revocable JWT cookies, CSRF, throttle, `epoch` invalidation |
-| Master modules (CRUD, validation, search, sort, pagination, import/export) | PASS | Verified via API tests & source inspection; added `cost` masking on record exports and archive `revision`/`updated_by` tracking |
-| Recipe, unit conversion & costing engine | PASS | Decimal half-up arithmetic; fixed `select()` default price fallback, Crockery `SupplierRate` lookup, and `Ingredient`/`Recipe` `fixed` flag |
-| Order booking & lifecycle | PASS | Draft → Inquiry → Confirmed without menu → Confirmed → Preparation → Ready → In progress → Completed / Cancelled; fixed `preview` zero-extras line |
-| Menu preparation & allocation | PASS | Meal-wise selections, version snapshots, served-with dishes, staff conflict detection including overnight shifts; added error handling on quick-add price lookup |
-| Raw material allocation & overrides | PASS | Idempotent sync, stale-preview rejection, approved override retention; fixed `adjust` `release` without `quantity` and clearing `supplier`/`godown` to `null` |
-| Bulk configuration (Pages 47–55) | PASS | Fixed `bulk` empty-values guard, per-resource field allowlist, auto-clear incompatible `subcategory` on dish category change, added Page 51 `agencyrule` bulk reassignment |
-| Procurement & inventory | PASS | Approval/receipt lifecycle, duplicate receipt blocked (concurrency-tested); Purchase order report total row formatted cleanly |
-| Billing & payments | PASS | Quotations, proforma, single invoice lock, advance/payment/refund/credit ledger, frozen snapshots |
-| Reports & multilingual output | PARTIAL / BLOCKED (Windows PDF) | All 50 report selectors preview & Excel work; PDF works on Linux Docker (`Render`) with Noto Gujarati/Devanagari fonts, returns clean HTTP `503` on Windows without MSYS2/Pango |
-| Dashboard | PASS | Added `pending_menus` count to backend & header; calendar (month/week/day/list), KPI cards, revenue/status charts |
-| Security | PASS | Tenant isolation, IDOR guards, XSS sanitization (`nh3`), formula-injection escaping in Excel, safe image re-encoding, non-`cost` export masking |
+| Multi-tenancy & auth | PASS | Company lock, scoped querysets/relations, revocable JWT cookies + `epoch` + CSRF, deactivated-company lockout (`company.active`) |
+| Master modules (CRUD, validation, search, sort, pagination, import/export) | PASS | Verified in pytest & isolated Playwright E2E (`full_audit.spec.ts`); non-`cost` export price masking |
+| Windows & Linux PDF generation | PASS | `backend/erp/pdf.py` uses WeasyPrint first (Linux Docker), automatic headless Chromium fallback with bundled Noto Gujarati/Devanagari/Inter `.woff2` fonts on Windows. Verified `%PDF-` / `%%EOF` across `en`, `hi`, `gu`. |
+| Multilingual support (`en`/`hi`/`gu`) | PASS | Vitest asserts all 76 page titles + core workflow/status labels exist in `hi` & `gu`; backend `reports.py` translates 59 column headers in `hi` & `gu`; verified live language switching & translated PDFs in Playwright. |
+| Cross-event stock reservation | PASS | `StockReservation` model, `material_stock()`, `reserve_stock()` (over-allocation guard + atomic tenant lock + concurrency test), auto-release on `Cancelled`, auto-consume on `Completed`, UI controls on Material allocation tab. |
+| Template version rollback | PASS | `TemplateVersion` model, automatic snapshot on create/edit, `POST /api/actions/rollback-template/` (sanitized restore, history preserved, `Audit(action="rollback")`, `403` without `template:edit+approve`, `404` cross-tenant), UI `TemplateVersions` panel with preview & restore. |
+| Platform Super Admin console | PASS | `Account.platform_admin`, `Company.active`, `PlatformSetting`, `PlatformAudit`, `/api/platform/` (strict `403` for company admins; no private tenant business data exposed), `/platform` UI console. |
+| Procurement, billing & costing | PASS | Verified end-to-end in both pytest (`34/34`) and Playwright E2E (`taxable=70000`, `cost=2200`, `reserved=0`, `consumed=15`). |
+| Security | PASS | Tenant isolation verified in API tests & Playwright (`E2E2` sees `0` orders from `E2E1`, gets `403` on `/api/platform/`). |
 
-## Remaining Honest Limitations
+## Remaining Non-Blocking Notes
 
-1. **Windows PDF generation:** Blocked locally due to missing MSYS2/Pango native libraries (now returns HTTP `503` instead of `500`). Production Linux Docker image includes Pango, HarfBuzz, Fontconfig, and `fonts-noto-core`.
-2. **No cross-event stock reservation / issue ledger:** Stock planning compares received movements against the selected order without reserving across concurrent events (documented policy in `docs/calculations.md`).
-3. **Partial UI localization:** Page titles and core labels support `en`/`hi`/`gu`; secondary form prompts and some table headings fall back to English.
-4. **No dedicated template rollback UI:** Historical edits are captured in `Audit`, not a diff/rollback dialog.
-5. **No cross-company super-admin web console:** New companies are provisioned via `manage.py provision`.
-
+1. **Secondary UI copy:** While all 76 page titles, core workflow actions, statuses, and 59 report headers are translated into `hi` and `gu`, some infrequent inline error messages and secondary prose remain English-first fallback.
+2. **Migration `0003` on live DB:** Migration `0003_account_platform_admin_company_active_platformaudit_and_more.py` is tested and applied cleanly on isolated `test_neondb` and `platter_e2e`. It has intentionally NOT been applied to live `neondb` yet (will apply automatically on approved deploy).
+3. **Production deployment controls:** `main` remains at `2517c32`; merge/push/deploy awaits explicit user approval.
+4. **Bundle size advisory:** Vite notes two chunks >500 kB (`Dashboard`, `index`) without affecting runtime behavior.
